@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
+import fnmatch
 import hashlib
 import math
 import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -70,18 +71,51 @@ def _validate_target_url(url: str) -> str:
     return cleaned
 
 
+def _is_excluded(url: str, patterns: List[str]) -> bool:
+    """Match URL against case-insensitive substring or glob pattern."""
+    low_url = (url or "").lower()
+    for pat in patterns:
+        p = pat.lower()
+        if p in low_url or fnmatch.fnmatch(low_url, p):
+            return True
+    return False
+
+
+def _sanitize_headers(extra_headers: Optional[Dict[str, str]]) -> Dict[str, str]:
+    if not extra_headers:
+        return {}
+    clean: Dict[str, str] = {}
+    for k, v in extra_headers.items():
+        ks = str(k).strip()
+        vs = str(v).strip()
+        if ks and vs:
+            clean[ks] = vs
+    return clean
+
+
+def _sanitize_excludes(exclude_patterns: Optional[List[str]]) -> List[str]:
+    if not exclude_patterns:
+        return []
+    return [str(p).strip() for p in exclude_patterns if str(p).strip()]
+
+
 def scan_website(
     url: str,
     max_pages: int = 5,
     timeout_ms: int = 15000,
     run_form_probes: bool = True,
     gate_threshold: float = 90.0,
+    extra_headers: Optional[Dict[str, str]] = None,
+    exclude_patterns: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Crawl up to max_pages same-origin routes with real headless browser checks."""
     start_url = _validate_target_url(url)
     parsed_start = urlparse(start_url)
     origin = f"{parsed_start.scheme}://{parsed_start.netloc}"
     max_pages = max(1, min(int(max_pages), 12))
+    clean_headers = _sanitize_headers(extra_headers)
+    clean_excludes = _sanitize_excludes(exclude_patterns)
+    skipped_excluded_links = 0
     t_start = time.perf_counter()
 
     defects: List[Dict[str, Any]] = []
@@ -133,7 +167,10 @@ def scan_website(
 
     with sync_playwright() as pw:
         browser, browser_engine = _launch_browser(pw)
-        context = browser.new_context(viewport={"width": 1280, "height": 760})
+        ctx_kwargs: Dict[str, Any] = {"viewport": {"width": 1280, "height": 760}}
+        if clean_headers:
+            ctx_kwargs["extra_http_headers"] = clean_headers
+        context = browser.new_context(**ctx_kwargs)
         try:
             while queue and len(visited) < max_pages:
                 cur_url = queue.popleft().split("#")[0]
@@ -462,7 +499,10 @@ def scan_website(
                             marker = "AUTOQA_PROBE_9X"
                             action_url = urljoin(cur_url, form["action"] or "")
                             try:
-                                pr = requests.get(action_url, params={text_input["name"]: marker}, timeout=6)
+                                probe_parsed = urlparse(action_url)
+                                probe_same_origin = f"{probe_parsed.scheme}://{probe_parsed.netloc}" == origin
+                                probe_headers = clean_headers if (clean_headers and probe_same_origin) else None
+                                pr = requests.get(action_url, params={text_input["name"]: marker}, headers=probe_headers, timeout=6)
                                 reflected = marker in pr.text
                                 probe_logs.append(
                                     {
@@ -497,6 +537,9 @@ def scan_website(
                     p_abs = urlparse(abs_url)
                     if p_abs.scheme not in ("http", "https"):
                         continue
+                    if clean_excludes and _is_excluded(abs_url, clean_excludes):
+                        skipped_excluded_links += 1
+                        continue
                     same_origin = f"{p_abs.scheme}://{p_abs.netloc}" == origin
                     if same_origin and abs_url not in visited and len(queue) < max_pages * 3:
                         # Avoid crawling pure API/binary files as HTML pages
@@ -505,7 +548,8 @@ def scan_website(
                     if abs_url not in checked_links and len(checked_links) < 20:
                         checked_links.add(abs_url)
                         try:
-                            lr = requests.get(abs_url, timeout=5, allow_redirects=True)
+                            link_headers = clean_headers if (clean_headers and same_origin) else None
+                            lr = requests.get(abs_url, headers=link_headers, timeout=5, allow_redirects=True)
                             if lr.status_code >= 400:
                                 dead_links.append({"source": cur_url, "url": abs_url, "status": lr.status_code})
                                 add_defect(
@@ -598,12 +642,17 @@ def scan_website(
             "api_p95_ms": _percentile(api_latencies, 95),
             "links_checked": len(checked_links),
             "dead_links": len(dead_links),
+            "skipped_excluded_links": skipped_excluded_links,
             "forms_found": len(discovered_forms),
             "defect_count": len(defects),
             "s1_count": s1_count,
             "s2_count": sum(1 for d in defects if d["severity"] == "S2"),
             "s3_count": sum(1 for d in defects if d["severity"] == "S3"),
             "s4_count": sum(1 for d in defects if d["severity"] == "S4"),
+        },
+        "scan_options": {
+            "extra_header_names": sorted(clean_headers.keys()),
+            "exclude_patterns": clean_excludes,
         },
         "coverage_note": (
             "本报告由真实无头浏览器自动化巡检生成，覆盖可用性、JS 运行时异常、死链、接口状态与耗时、"

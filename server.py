@@ -21,6 +21,8 @@ from core.generators import (
     export_cases_csv,
     export_cases_xlsx,
     export_html_report,
+    export_json_report,
+    export_junit_xml,
     generate_playwright_script,
     generate_test_cases,
 )
@@ -109,7 +111,7 @@ class AutoQAScanHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/health":
-                self._send_json(HTTPStatus.OK, {"ok": True, "service": "AutoQAScan", "version": "1.0.0"})
+                self._send_json(HTTPStatus.OK, {"ok": True, "service": "AutoQAScan", "version": "1.1.0"})
                 return
 
             if path == "/api/runs":
@@ -152,11 +154,19 @@ class AutoQAScanHandler(BaseHTTPRequestHandler):
                 max_pages = int(body.get("max_pages") or 5)
                 run_form_probes = bool(body.get("run_form_probes", True))
                 gate_threshold = float(body.get("gate_threshold") or 90.0)
+                raw_headers = body.get("extra_headers")
+                if raw_headers is not None and not isinstance(raw_headers, dict):
+                    raise ValueError("extra_headers must be a JSON object.")
+                raw_excludes = body.get("exclude_patterns")
+                if raw_excludes is not None and not isinstance(raw_excludes, list):
+                    raise ValueError("exclude_patterns must be a JSON array.")
                 result = scan_website(
                     url=url,
                     max_pages=max_pages,
                     run_form_probes=run_form_probes,
                     gate_threshold=gate_threshold,
+                    extra_headers=raw_headers,
+                    exclude_patterns=raw_excludes,
                 )
                 result = self._enrich_and_save(result)
                 self._send_json(HTTPStatus.OK, {"ok": True, "run": result})
@@ -202,21 +212,26 @@ class AutoQAScanHandler(BaseHTTPRequestHandler):
                     return
                 body = self._read_json()
                 fmt = str(body.get("format") or "html").lower()
-                cases = run.get("test_cases") or generate_test_cases(run)
+                lang = "zh" if str(body.get("lang") or "en").strip().lower().startswith("zh") else "en"
+                cases = generate_test_cases(run, lang=lang)
                 if fmt == "xlsx":
                     self._send_bytes(
                         HTTPStatus.OK,
-                        export_cases_xlsx(cases),
+                        export_cases_xlsx(cases, lang=lang),
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         f"{run['run_id']}_cases.xlsx",
                     )
                 elif fmt == "csv":
-                    self._send_bytes(HTTPStatus.OK, export_cases_csv(cases), "text/csv; charset=utf-8", f"{run['run_id']}_cases.csv")
+                    self._send_bytes(HTTPStatus.OK, export_cases_csv(cases, lang=lang), "text/csv; charset=utf-8", f"{run['run_id']}_cases.csv")
                 elif fmt == "pytest":
                     script = run.get("pytest_script") or generate_playwright_script(run)
                     self._send_bytes(HTTPStatus.OK, script.encode("utf-8"), "text/x-python; charset=utf-8", f"test_{run['run_id']}.py")
+                elif fmt == "junit":
+                    self._send_bytes(HTTPStatus.OK, export_junit_xml(run, lang=lang), "application/xml; charset=utf-8", f"{run['run_id']}_junit.xml")
+                elif fmt == "json":
+                    self._send_bytes(HTTPStatus.OK, export_json_report(run, include_screenshots=False), "application/json; charset=utf-8", f"{run['run_id']}_report.json")
                 else:
-                    self._send_bytes(HTTPStatus.OK, export_html_report(run), "text/html; charset=utf-8", f"{run['run_id']}_report.html")
+                    self._send_bytes(HTTPStatus.OK, export_html_report(run, lang=lang), "text/html; charset=utf-8", f"{run['run_id']}_report.html")
                 return
 
             m_ai = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)/ai-analyze", path)

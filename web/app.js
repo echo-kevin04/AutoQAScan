@@ -268,9 +268,32 @@
     } catch (_e) {}
   }
 
+  function parseExtraHeaders() {
+    const raw = ($("web-extra-headers")?.value || "").trim();
+    if (!raw) return {};
+    const out = {};
+    raw.split(/\r?\n/).forEach((line) => {
+      const idx = line.indexOf(":");
+      if (idx > 0) {
+        const k = line.slice(0, idx).trim();
+        const v = line.slice(idx + 1).trim();
+        if (k && v) out[k] = v;
+      }
+    });
+    return out;
+  }
+
+  function parseExcludePatterns() {
+    const raw = ($("web-exclude-patterns")?.value || "").trim();
+    if (!raw) return [];
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+
   async function runWebScan(url) {
     setProgress(true, `正在启动无头浏览器深度巡检 ${url} ...`);
     try {
+      const extraHeaders = parseExtraHeaders();
+      const excludePatterns = parseExcludePatterns();
       const data = await apiJson("/api/scan/web", {
         method: "POST",
         body: JSON.stringify({
@@ -278,6 +301,8 @@
           max_pages: Number($("web-max-pages").value),
           gate_threshold: Number($("web-threshold").value),
           run_form_probes: $("web-form-probes").checked,
+          extra_headers: Object.keys(extraHeaders).length ? extraHeaders : undefined,
+          exclude_patterns: excludePatterns.length ? excludePatterns : undefined,
         }),
       });
       renderRun(data.run);
@@ -341,13 +366,15 @@
   async function downloadExport(fmt) {
     if (!state.currentRun) return;
     try {
+      const activeLang = localStorage.getItem("autoqascan_lang") === "zh" ? "zh" : "en";
       const res = await fetch(`/api/runs/${state.currentRun.run_id}/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ format: fmt }),
+        body: JSON.stringify({ format: fmt, lang: activeLang }),
       });
       if (!res.ok) throw new Error(`导出失败 HTTP ${res.status}`);
-      const ext = fmt === "pytest" ? "py" : fmt;
+      const extMap = { pytest: "py", junit: "xml", json: "json", xlsx: "xlsx", csv: "csv", html: "html" };
+      const ext = extMap[fmt] || fmt;
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

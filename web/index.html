@@ -66,6 +66,13 @@
             <span>启用安全边界探针（仅测 GET 搜索表单，不乱提交增删改）</span>
           </label>
         </div>
+        <details class="adv-opts">
+          <summary>高级选项：自定义请求头与忽略路径</summary>
+          <div class="adv-grid">
+            <label><span>自定义请求头（仅发往同源，不保存明文）</span><textarea id="web-extra-headers" class="input-sm" rows="2" placeholder="每行一条 Header: Value（仅发往同源，不保存明文），例如 X-QA-Env: staging"></textarea></label>
+            <label><span>忽略路径 / URL 规则</span><input type="text" id="web-exclude-patterns" class="input-sm" placeholder="逗号分隔忽略路径，例如 /logout, /signout" /></label>
+          </div>
+        </details>
       </div>
 
       <div id="mode-apk" class="mode-panel">
@@ -99,6 +106,8 @@
         <div class="export-btns">
           <button class="btn btn-outline btn-sm" data-export="xlsx">导出 Excel 用例</button>
           <button class="btn btn-outline btn-sm" data-export="csv">导出 CSV</button>
+          <button class="btn btn-outline btn-sm" data-export="junit">导出 JUnit XML</button>
+          <button class="btn btn-outline btn-sm" data-export="json">导出 JSON</button>
           <button class="btn btn-outline btn-sm" data-export="pytest">下载 Pytest 脚本</button>
           <button class="btn btn-primary btn-sm" data-export="html">导出 HTML 报告</button>
         </div>

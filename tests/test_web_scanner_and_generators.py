@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import ast
+import json
 import threading
+import xml.etree.ElementTree as ET
 
 import server as srv
 from core.generators import (
     export_cases_csv,
     export_cases_xlsx,
     export_html_report,
+    export_json_report,
+    export_junit_xml,
     generate_playwright_script,
     generate_test_cases,
 )
@@ -50,22 +54,45 @@ def test_real_playwright_web_scan_against_demo_target() -> None:
         # Real screenshot captured
         assert any(bool(p.get("screenshot_b64")) for p in report["pages"])
 
-        # Structured cases & runnable Pytest script generation
-        cases = generate_test_cases(report)
-        assert len(cases) >= 5
-        assert any(c["status"] == "FAIL" for c in cases)
+        # Structured cases & runnable Pytest script generation (EN default + ZH)
+        cases_en = generate_test_cases(report, lang="en")
+        cases_zh = generate_test_cases(report, lang="zh")
+        assert len(cases_en) >= 5
+        assert len(cases_zh) >= 5
+        assert any(c["status"] == "FAIL" for c in cases_en)
 
         script = generate_playwright_script(report)
         ast.parse(script)  # Must be syntactically valid Python
         assert "test_route_availability_and_zero_runtime_errors" in script
 
-        # Export formats
-        csv_bytes = export_cases_csv(cases)
-        assert "用例编号".encode("utf-8") in csv_bytes
-        xlsx_bytes = export_cases_xlsx(cases)
-        assert xlsx_bytes[:2] == b"PK"
-        html_bytes = export_html_report({**report, "test_cases": cases})
-        assert "data:image/png;base64,".encode("utf-8") in html_bytes
+        # Export formats (EN default + ZH compatibility)
+        csv_en = export_cases_csv(cases_en, lang="en")
+        assert b"Case ID" in csv_en
+        csv_zh = export_cases_csv(cases_zh, lang="zh")
+        assert "用例编号".encode("utf-8") in csv_zh
+
+        xlsx_en = export_cases_xlsx(cases_en, lang="en")
+        assert xlsx_en[:2] == b"PK"
+        xlsx_zh = export_cases_xlsx(cases_zh, lang="zh")
+        assert xlsx_zh[:2] == b"PK"
+
+        html_en = export_html_report(report, lang="en")
+        assert b'<html lang="en">' in html_en
+        assert b"data:image/png;base64," in html_en
+        html_zh = export_html_report({**report, "test_cases": cases_zh}, lang="zh")
+        assert b'<html lang="zh-CN">' in html_zh
+
+        # JUnit XML export must parse cleanly and reflect failures
+        junit_bytes = export_junit_xml(report, lang="en")
+        root = ET.fromstring(junit_bytes)
+        assert root.tag == "testsuites"
+        assert int(root.attrib["failures"]) >= 1
+
+        # JSON report omits base64 screenshots by default without mutating input
+        json_bytes = export_json_report(report, include_screenshots=False)
+        parsed = json.loads(json_bytes.decode("utf-8"))
+        assert any(p.get("screenshot_b64") == "[omitted]" for p in parsed["pages"])
+        assert any(p.get("screenshot_b64", "").startswith("iVBOR") for p in report["pages"])
     finally:
         httpd.shutdown()
         httpd.server_close()
