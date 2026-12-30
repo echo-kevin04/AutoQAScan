@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoQAScan · Web 与 APK 自动化质量巡检平台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold' font-size='13'%3EQA%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-box">QA</div>
+      <div>
+        <div class="brand-title">AutoQAScan</div>
+        <div class="brand-sub">Web 真实浏览器自动化巡检 · APK 二进制静态安检 · 大白话缺陷单 · Pytest 脚本生成</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-ghost btn-sm" href="/demo-target/" target="_blank" rel="noopener">查看内置练习靶场</a>
+      <button class="btn btn-outline btn-sm" id="btn-open-ai">AI 设置（选填 Key）</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Beginner 3-step guide -->
+    <section class="guide-strip">
+      <div class="guide-step"><span class="step-num">1</span><span>输入网址或上传 .apk 安装包（也可用内置靶场一键体验）</span></div>
+      <div class="guide-arrow">→</div>
+      <div class="guide-step"><span class="step-num">2</span><span>系统自动启动真实浏览器 / 二进制解析器跑完 6 大维度检查</span></div>
+      <div class="guide-arrow">→</div>
+      <div class="guide-step"><span class="step-num">3</span><span>看大白话缺陷单与实拍截图，一键导出 Excel 用例 / Pytest 脚本 / HTML 报告</span></div>
+    </section>
+
+    <!-- Task Launcher -->
+    <section class="card launcher-card">
+      <div class="mode-switch">
+        <button class="mode-btn active" data-mode="web">网站 URL 自动化巡检</button>
+        <button class="mode-btn" data-mode="apk">安卓 APK 安装包体检</button>
+      </div>
+
+      <div id="mode-web" class="mode-panel active">
+        <div class="launch-row">
+          <input type="url" id="web-url" class="input-lg" placeholder="输入以 http:// 或 https:// 开头的网址，例如 http://127.0.0.1:8790/demo-target/" />
+          <button class="btn btn-primary" id="btn-scan-web">开始深度巡检</button>
+          <button class="btn btn-soft" id="btn-demo-web">一键体验：扫描内置电商靶场</button>
+        </div>
+        <div class="opts-row">
+          <label>最大抓取页数
+            <select id="web-max-pages" class="ctrl-select">
+              <option value="3">3 页（快）</option>
+              <option value="5" selected>5 页（推荐）</option>
+              <option value="8">8 页（深入）</option>
+              <option value="12">12 页（全面）</option>
+            </select>
+          </label>
+          <label>发布门禁阈值
+            <select id="web-threshold" class="ctrl-select">
+              <option value="90" selected>90 分（严格）</option>
+              <option value="80">80 分（常规）</option>
+              <option value="70">70 分（宽松）</option>
+            </select>
+          </label>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="web-form-probes" checked />
+            <span>启用安全边界探针（仅测 GET 搜索表单，不乱提交增删改）</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="mode-apk" class="mode-panel">
+        <div class="apk-launch-grid">
+          <div class="dropzone" id="apk-dropzone">
+            <div class="drop-title">拖拽 .apk 安装包到此，或点击选择文件（无需连接手机或安装 adb）</div>
+            <div class="muted">纯 Python 解析二进制 AndroidManifest.xml、权限、组件暴露面、签名与 DEX 明文接口/内网 IP</div>
+            <input type="file" id="apk-input" accept=".apk" hidden />
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+              <button class="btn btn-primary btn-sm" id="btn-pick-apk">选择 .apk 文件</button>
+              <button class="btn btn-soft btn-sm" id="btn-demo-apk">一键体验：剖析内置演示 APK</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="scan-progress" class="progress-bar-box" hidden>
+        <div class="spinner"></div>
+        <span id="scan-progress-text">正在执行自动化巡检，请稍候...</span>
+      </div>
+    </section>
+
+    <!-- Results Workspace -->
+    <section id="workspace" hidden>
+      <div class="result-top-bar">
+        <div>
+          <span id="res-gate-badge" class="gate-badge FAIL">FAIL</span>
+          <strong id="res-title" style="margin-left:8px;font-size:15px;"></strong>
+          <div class="muted" id="res-meta" style="margin-top:3px;"></div>
+        </div>
+        <div class="export-btns">
+          <button class="btn btn-outline btn-sm" data-export="xlsx">导出 Excel 用例</button>
+          <button class="btn btn-outline btn-sm" data-export="csv">导出 CSV</button>
+          <button class="btn btn-outline btn-sm" data-export="pytest">下载 Pytest 脚本</button>
+          <button class="btn btn-primary btn-sm" data-export="html">导出 HTML 报告</button>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="overview">质量门禁总览</button>
+        <button class="tab-btn" data-tab="defects">缺陷清单（大白话 + 证据）</button>
+        <button class="tab-btn" data-tab="details">页面与接口监控 / APK 剖析</button>
+        <button class="tab-btn" data-tab="cases">测试用例与 Pytest 脚本</button>
+        <button class="tab-btn" data-tab="history">历史记录与回归 Diff</button>
+        <button class="tab-btn" data-tab="ai">AI 深度分析（选填 Key）</button>
+      </nav>
+
+      <!-- TAB 1: OVERVIEW -->
+      <div class="tab-panel active" id="panel-overview">
+        <div class="kpi-row" id="overview-kpis"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title" style="margin-bottom:10px;">六大质量维度评分（满分 100）</div>
+            <div id="dim-bars"></div>
+          </div>
+          <div class="card">
+            <div class="card-title" style="margin-bottom:8px;">客观测试边界说明（自动化能测什么 / 不能测什么）</div>
+            <p id="coverage-note" class="note-box"></p>
+            <div id="severity-summary" class="sev-strip"></div>
+          </div>
+        </div>
+        <div class="card" id="shots-card" hidden>
+          <div class="card-title" style="margin-bottom:10px;">页面实拍截图证据（真实无头浏览器渲染）</div>
+          <div id="shots-grid" class="shots-grid"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: DEFECTS -->
+      <div class="tab-panel" id="panel-defects">
+        <div class="toolbar">
+          <div class="filter-chips" id="sev-filters">
+            <button class="chip active" data-sev="ALL">全部</button>
+            <button class="chip" data-sev="S1">S1 致命</button>
+            <button class="chip" data-sev="S2">S2 严重</button>
+            <button class="chip" data-sev="S3">S3 一般</button>
+            <button class="chip" data-sev="S4">S4 建议</button>
+          </div>
+          <input type="text" id="defect-search" class="input-sm" placeholder="筛选缺陷标题或位置..." />
+        </div>
+        <div id="defect-list" class="defect-list"></div>
+      </div>
+
+      <!-- TAB 3: DETAILS -->
+      <div class="tab-panel" id="panel-details">
+        <div id="details-content"></div>
+      </div>
+
+      <!-- TAB 4: CASES & SCRIPT -->
+      <div class="tab-panel" id="panel-cases">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">自动生成的结构化测试用例（带真实执行结果）</span>
+            <span id="case-count-label" class="muted"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="cases-table">
+              <thead>
+                <tr><th>编号</th><th>优先级</th><th>模块</th><th>标题</th><th>实际结果</th><th>状态</th><th>大白话说明</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">可直接本地运行的 Pytest + Playwright 回归脚本</span>
+            <button class="btn btn-outline btn-sm" id="btn-copy-script">复制脚本</button>
+          </div>
+          <pre id="pytest-script-box" class="code-pre"></pre>
+        </div>
+      </div>
+
+      <!-- TAB 5: HISTORY & DIFF -->
+      <div class="tab-panel" id="panel-history">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">本地 SQLite 扫描历史与回归对比 (Regression Diff)</div>
+              <div class="muted">勾选任意 2 次扫描记录，对比「新增缺陷 / 已修复缺陷 / 健康分变化」。</div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-run-diff">对比选中记录</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="history-table">
+              <thead>
+                <tr><th>选 2 条</th><th>运行 ID</th><th>类型</th><th>目标</th><th>评分</th><th>门禁</th><th>缺陷数</th><th>时间</th><th>操作</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="diff-output" class="card" hidden></div>
+      </div>
+
+      <!-- TAB 6: AI -->
+      <div class="tab-panel" id="panel-ai">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">AI 深度根因分析与高阶业务用例拓展</div>
+              <div class="muted">前 5 个页签均已离线完成真实检测；绑定 OpenAI 兼容 API Key 后，基于真实抓取数据补充状态迁移/越权业务场景与面向领导的发版建议。</div>
+            </div>
+            <button class="btn btn-primary" id="btn-run-ai">生成 AI 深度分析</button>
+          </div>
+          <div id="ai-output" class="md-box" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="empty-history-panel" class="card" style="margin-top:16px;" hidden>
+      <div class="card-title">历史扫描记录</div>
+      <div id="quick-history-list" class="muted" style="margin-top:8px;"></div>
+    </section>
+  </main>
+
+  <!-- AI Modal -->
+  <div class="modal-backdrop" id="ai-modal" hidden>
+    <div class="modal">
+      <div class="card-head">
+        <h3 style="margin:0;font-size:15px;">AI 接口配置（选填，不落盘保存到服务器）</h3>
+        <button class="icon-close" id="btn-close-ai">×</button>
+      </div>
+      <div class="form-grid">
+        <label><span>Base URL（OpenAI 兼容接口）</span><input type="text" id="ai-url" class="input-sm" value="https://api.deepseek.com/v1" /></label>
+        <label><span>模型名称</span><input type="text" id="ai-model" class="input-sm" value="deepseek-chat" /></label>
+        <label><span>API Key</span><input type="password" id="ai-key" class="input-sm" placeholder="sk-..." /></label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btn-clear-ai">清除</button>
+        <button class="btn btn-primary" id="btn-save-ai">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="./i18n.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
